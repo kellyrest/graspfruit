@@ -1,0 +1,86 @@
+from pathlib import Path
+
+import numpy as np
+
+from graspfruit.artifacts import RunArtifacts
+from graspfruit.models import (
+    BinName,
+    GraspCandidate,
+    GroundingDecision,
+    Observation,
+    PipelineError,
+    PipelineState,
+    SegmentationResult,
+    VerificationEvidence,
+)
+from graspfruit.pipeline import ClosedLoopPipeline
+
+
+def observation():
+    return Observation(
+        rgb=np.zeros((20, 20, 3), np.uint8), depth_m=np.ones((20, 20), np.float32),
+        intrinsics=np.eye(3), camera_to_world=np.eye(4), timestamp=0,
+    )
+
+
+class VLM:
+    def ground(self, command, rgb):
+        return GroundingDecision(target_name="apple", reasoning="test", bbox_norm=(0, 0, 1, 1), destination=BinName.BLUE, confidence=1)
+
+
+class Segmenter:
+    def segment(self, obs, bbox):
+        return SegmentationResult(mask=np.ones((20, 20), bool), quality=1, center_xy=(10, 10), valid_depth_points=400, valid_depth_ratio=1)
+
+    def track(self, before, after, initial):
+        return initial
+
+
+class Planner:
+    def __init__(self, fail_count=0): self.calls, self.fail_count = 0, fail_count
+    def plan(self, obs, seg, excluded):
+        self.calls += 1
+        if self.calls <= self.fail_count:
+            raise PipelineError(PipelineState.PLAN_GRASP, "empty")
+        return [GraspCandidate(pose_camera=np.eye(4), pose_world=np.eye(4), width=.05, score=1, source_index=0)]
+
+
+class Robot:
+    def __init__(self): self.picks = 0; self.safe = 0
+    def observe(self): return observation()
+    def execute_pick(self, candidate): self.picks += 1
+    def execute_place(self, destination): pass
+    def return_safe(self): self.safe += 1
+    def grasp_is_reachable(self, pose): return True
+    def path_is_clear(self, pose): return True
+
+
+class Verifier:
+    def verify_pick(self, *args): return VerificationEvidence(success=True, confidence=1, reason="ok")
+    def verify_place(self, *args): return VerificationEvidence(success=True, confidence=1, reason="ok")
+
+
+def pipeline(tmp_path: Path, planner):
+    robot = Robot()
+    artifacts = RunArtifacts(tmp_path, "test", 1)
+    return robot, ClosedLoopPipeline(VLM(), Segmenter(), planner, robot, Verifier(), artifacts, 3)
+
+
+def test_pipeline_success(tmp_path):
+    robot, subject = pipeline(tmp_path, Planner())
+    result = subject.run("test")
+    assert result.status == PipelineState.DONE
+    assert result.attempts == 1
+    assert robot.picks == 1
+
+
+def test_retry_limit_and_no_motion_on_empty_candidates(tmp_path):
+    robot, subject = pipeline(tmp_path, Planner(fail_count=10))
+    result = subject.run("test")
+    assert result.status == PipelineState.FAILED
+    assert result.attempts == 3
+    assert robot.picks == 0
+    # Perception/planning failures happen before the robot moves.  Issuing a
+    # redundant home trajectory here used to make the viewer appear to move
+    # during PLAN_GRASP, so the safety invariant is strictly zero commands.
+    assert robot.safe == 0

@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graspfruit"
+version = "0.1.0"
+description = "Closed-loop VLM + SAM 2.1 + GraspNet fruit sorting in MuJoCo"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = {text = "MIT"}
+dependencies = [
+  "numpy>=2.0,<3",
+  "pydantic>=2.8,<3",
+  "pydantic-settings>=2.4,<3",
+  "openai>=1.50,<3",
+  "huggingface-hub>=0.30,<2",
+  "opencv-python>=4.10,<5",
+  "PyYAML>=6,<7",
+  "scipy>=1.13,<2",
+]
+
+[project.optional-dependencies]
+sim = ["mujoco>=3.3,<4", "imageio[ffmpeg]>=2.35,<3"]
+dev = ["pytest>=8,<10", "pytest-cov>=5,<8", "ruff>=0.9,<1"]
+
+[project.scripts]
+graspfruit = "graspfruit.demo:main"
+graspfruit-check = "graspfruit.env_check:main"
+graspfruit-batch = "graspfruit.batch:main"
+
+[tool.setuptools.packages.find]
+include = ["graspfruit*"]
+
+[tool.setuptools.package-data]
+graspfruit = ["assets/**/*", "configs/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

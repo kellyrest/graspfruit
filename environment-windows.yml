@@ -1,0 +1,12 @@
+name: graspfruit
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - ninja
+  - cmake
+  - pip:
+      - --index-url https://pypi.org/simple
+      - -e .[sim,dev]
+
