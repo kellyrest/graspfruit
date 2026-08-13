@@ -20,6 +20,17 @@ BIN_CENTERS = {
     BinName.BLUE: np.asarray([0.27, -0.50, 0.25]),
     BinName.GREEN: np.asarray([0.27, 0.50, 0.25]),
 }
+BIN_DROP_OFFSETS = {
+    BinName.BLUE: ((0.0, 0.0), (0.055, 0.0), (-0.055, 0.0)),
+    BinName.GREEN: (
+        (0.0, 0.0),
+        (0.065, 0.0),
+        (-0.065, 0.0),
+        (0.0, 0.055),
+        (0.0, -0.055),
+        (0.065, 0.055),
+    ),
+}
 HOME_Q = np.asarray([-1.5708, -1.5708, 1.5708, -1.5708, -1.5708, 0.0])
 
 # GraspNet uses local +X as the approach direction.  The official Robotiq
@@ -52,6 +63,9 @@ class MujocoFruitEnv:
             self.model, height=self.config.image_height, width=self.config.image_width
         )
         self.camera_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, "overview")
+        self.presentation_camera_id = mujoco.mj_name2id(
+            self.model, mujoco.mjtObj.mjOBJ_CAMERA, "presentation"
+        )
         self.site_id = mujoco.mj_name2id(
             self.model, mujoco.mjtObj.mjOBJ_SITE, "gripper_pinch"
         )
@@ -92,15 +106,20 @@ class MujocoFruitEnv:
         self._held_joint: int | None = None
         self._held_offset = np.eye(4)
         self._frame_callback: Callable[[np.ndarray], None] | None = None
+        self._presentation_frame_callback: Callable[[np.ndarray], None] | None = None
         self._record_fps = 30
         self._next_record_time = 0.0
         self.reset(7)
 
     def enable_recording(
-        self, callback: Callable[[np.ndarray], None], fps: int = 30
+        self,
+        callback: Callable[[np.ndarray], None],
+        fps: int = 30,
+        presentation_callback: Callable[[np.ndarray], None] | None = None,
     ) -> None:
-        """Record the continuous motion at a simulation-time frame rate."""
+        """Record synchronised decision and presentation camera streams."""
         self._frame_callback = callback
+        self._presentation_frame_callback = presentation_callback
         self._record_fps = fps
         self._next_record_time = float(self.data.time)
         self._capture_motion_frame()
@@ -111,6 +130,9 @@ class MujocoFruitEnv:
             return
         self.renderer.update_scene(self.data, camera=self.camera_id)
         self._frame_callback(self.renderer.render())
+        if self._presentation_frame_callback is not None:
+            self.renderer.update_scene(self.data, camera=self.presentation_camera_id)
+            self._presentation_frame_callback(self.renderer.render())
 
     def reset(self, seed: int) -> None:
         self.mj.mj_resetData(self.model, self.data)
@@ -118,21 +140,22 @@ class MujocoFruitEnv:
         self.data.ctrl[:6] = HOME_Q
         self.data.ctrl[6] = 0.0
         self._held_joint = None
+        self._bin_drop_counts = {BinName.BLUE: 0, BinName.GREEN: 0}
         rng = np.random.default_rng(seed)
-        positions: list[np.ndarray] = []
-        for body_name, joint_id in zip(FRUIT_BODIES, self.fruit_joint_ids, strict=True):
+        # Randomly distribute classes over a centred, generously spaced 3x3
+        # array. Per-fruit yaw stays fully random and positions retain
+        # millimetre-scale jitter, so the scene remains natural rather than
+        # looking deliberately grouped by class.
+        slots = np.asarray(
+            [[x, y] for x in (0.22, 0.41, 0.60) for y in (-0.29, 0.0, 0.29)],
+            dtype=float,
+        )
+        slots = slots[rng.permutation(len(slots))]
+        for slot, (body_name, joint_id) in zip(
+            slots, zip(FRUIT_BODIES, self.fruit_joint_ids, strict=True), strict=True
+        ):
             qadr = self.model.jnt_qposadr[joint_id]
-            for _ in range(100):
-                candidate = np.asarray(
-                    [
-                        rng.uniform(0.38, 0.70),
-                        rng.uniform(-0.24, 0.24),
-                        FRUIT_SPAWN_Z[body_name] + 0.045,
-                    ]
-                )
-                if all(np.linalg.norm(candidate[:2] - old[:2]) > 0.12 for old in positions):
-                    break
-            positions.append(candidate)
+            candidate = np.r_[slot + rng.uniform(-0.012, 0.012, size=2), FRUIT_SPAWN_Z[body_name] + 0.045]
             yaw = rng.uniform(-np.pi, np.pi)
             self.data.qpos[qadr : qadr + 7] = [*candidate, np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]
         self.mj.mj_forward(self.model, self.data)
@@ -141,7 +164,7 @@ class MujocoFruitEnv:
         # poses are never exposed to the perception or planning pipeline.
         for body_id in self.fruit_ids:
             position = self.data.xpos[body_id]
-            if not (0.25 < position[0] < 0.9 and -0.38 < position[1] < 0.38 and position[2] > 0.025):
+            if not (0.15 < position[0] < 0.75 and -0.40 < position[1] < 0.40 and position[2] > 0.025):
                 raise RuntimeError(f"invalid randomized scene: fruit body {body_id} left workspace")
 
     def _step(self, count: int, held: bool = True) -> None:
@@ -376,6 +399,10 @@ class MujocoFruitEnv:
         current_rotation = self.data.site_xmat[self.site_id].reshape(3, 3).copy()
         best_rotation = None
         best_distance = float("inf")
+        offsets = BIN_DROP_OFFSETS[destination]
+        drop_offset = offsets[self._bin_drop_counts[destination] % len(offsets)]
+        drop_position = BIN_CENTERS[destination].copy()
+        drop_position[:2] += np.asarray(drop_offset)
         for degrees in range(-180, 181, 30):
             angle = np.deg2rad(degrees)
             rotation = np.asarray(
@@ -387,7 +414,7 @@ class MujocoFruitEnv:
             )
             test = release.copy()
             test[:3, :3] = rotation
-            test[:3, 3] = BIN_CENTERS[destination]
+            test[:3, 3] = drop_position
             test[2, 3] = 0.35
             target_q = self._solve_from_current(test, max_iterations=260)
             if target_q is None:
@@ -401,7 +428,7 @@ class MujocoFruitEnv:
         if best_rotation is None:
             raise PipelineError(PipelineState.PLACE, "no reachable top-down bin pose")
         release[:3, :3] = best_rotation
-        release[:3, 3] = BIN_CENTERS[destination]
+        release[:3, 3] = drop_position
         release[2, 3] = 0.20
         above = release.copy()
         above[2, 3] = 0.35
@@ -409,6 +436,7 @@ class MujocoFruitEnv:
         self._move_pose(release, PipelineState.PLACE)
         self._set_gripper(False)
         self._held_joint = None
+        self._bin_drop_counts[destination] += 1
         self._step(120, held=False)
         self._move_pose(above, PipelineState.PLACE)
         self.return_safe()

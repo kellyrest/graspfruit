@@ -15,7 +15,8 @@ optional dependencies are not relicensed by that MIT license.
 
 ## Bundled YCB-derived assets
 
-Apple (`013_apple`) and banana (`011_banana`) visual/collision assets are
+Apple (`013_apple`), banana (`011_banana`), and pear (`016_pear`)
+visual/collision assets are
 derived from the YCB Object and Model Set through the `ai-habitat/ycb` mirror,
 which marks the dataset CC BY 4.0. Exact revision, identifiers and checksums
 are recorded in `graspfruit/assets/ycb/manifest.json`.

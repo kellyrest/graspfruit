@@ -12,13 +12,19 @@ FRUIT_SPECS = (
     ("apple_2", "apple", 1.00, 0.070),
     ("banana_0", "banana", 1.00, 0.055),
     ("banana_1", "banana", 0.92, 0.052),
+    ("banana_2", "banana", 0.86, 0.050),
+    ("pear_0", "pear", 1.00, 0.068),
+    ("pear_1", "pear", 0.92, 0.064),
+    ("pear_2", "pear", 0.85, 0.060),
 )
+
+TEXTURE_SUFFIXES = {"apple": "026", "banana": "024", "pear": "029"}
 
 
 def _fruit_material(spec, assets: Path, kind: str):
     import mujoco
 
-    suffix = "026" if kind == "apple" else "024"
+    suffix = TEXTURE_SUFFIXES[kind]
     texture = spec.add_texture(
         name=f"ycb_{kind}_texture",
         type=mujoco.mjtTexture.mjTEXTURE_2D,
@@ -34,24 +40,32 @@ def _fruit_material(spec, assets: Path, kind: str):
     return material
 
 
-def _add_bin(world, name: str, center: tuple[float, float, float], color):
+def _add_bin(
+    world,
+    name: str,
+    center: tuple[float, float, float],
+    color,
+    half_size: tuple[float, float] = (0.13, 0.11),
+):
     import mujoco
 
     body = world.add_body(name=name, pos=center)
     darker = [max(0.0, value * 0.65) for value in color[:3]] + [1.0]
+    half_x, half_y = half_size
+    wall_half_height = 0.045
     body.add_geom(
         name=f"{name}_floor",
         type=mujoco.mjtGeom.mjGEOM_BOX,
-        size=[0.13, 0.11, 0.012],
+        size=[half_x, half_y, 0.012],
         rgba=darker,
         friction=[1.2, 0.01, 0.002],
     )
     for index, (pos, size) in enumerate(
         (
-            ((0.13, 0, 0.07), (0.012, 0.11, 0.07)),
-            ((-0.13, 0, 0.07), (0.012, 0.11, 0.07)),
-            ((0, 0.11, 0.07), (0.13, 0.012, 0.07)),
-            ((0, -0.11, 0.07), (0.13, 0.012, 0.07)),
+            ((half_x, 0, wall_half_height), (0.012, half_y, wall_half_height)),
+            ((-half_x, 0, wall_half_height), (0.012, half_y, wall_half_height)),
+            ((0, half_y, wall_half_height), (half_x, 0.012, wall_half_height)),
+            ((0, -half_y, wall_half_height), (half_x, 0.012, wall_half_height)),
         )
     ):
         body.add_geom(
@@ -121,6 +135,7 @@ def build_official_scene(timestep: float):
         diffuse=[0.78, 0.78, 0.78],
         ambient=[0.18, 0.18, 0.18],
         specular=[0.12, 0.12, 0.12],
+        castshadow=False,
     )
     world.add_light(
         name="fill_light",
@@ -130,17 +145,36 @@ def build_official_scene(timestep: float):
         ambient=[0.10, 0.10, 0.12],
         castshadow=False,
     )
-    camera_position = np.asarray([1.35, -1.25, 1.42])
-    camera_target = np.asarray([0.27, 0.0, 0.22])
-    camera = world.add_camera(name="overview", pos=camera_position, fovy=48)
-    camera.alt.type = mujoco.mjtOrientation.mjORIENTATION_ZAXIS
-    camera.alt.zaxis = camera_position - camera_target
+    # Feature 1 prioritises reliable instance separation and bin verification.
+    # A true overhead camera removes perspective shortening and keeps the
+    # complete tabletop visible; the identity camera orientation looks along
+    # MuJoCo local -Z, straight down at the table.
+    world.add_camera(
+        name="overview",
+        pos=[0.38, 0.0, 1.82],
+        quat=[1.0, 0.0, 0.0, 0.0],
+        fovy=50,
+    )
+    presentation_position = np.asarray([1.35, -1.25, 1.42])
+    presentation_target = np.asarray([0.27, 0.0, 0.22])
+    presentation = world.add_camera(
+        name="presentation",
+        pos=presentation_position,
+        fovy=48,
+    )
+    presentation.alt.type = mujoco.mjtOrientation.mjORIENTATION_ZAXIS
+    presentation.alt.zaxis = presentation_position - presentation_target
 
     _add_bin(world, "blue_bin", (0.27, -0.50, 0.082), [0.06, 0.28, 0.90, 1])
-    _add_bin(world, "green_bin", (0.27, 0.50, 0.082), [0.08, 0.72, 0.14, 1])
-
+    _add_bin(
+        world,
+        "green_bin",
+        (0.27, 0.50, 0.082),
+        [0.08, 0.72, 0.14, 1],
+        half_size=(0.17, 0.14),
+    )
     materials = {
-        kind: _fruit_material(ur5e, assets, kind) for kind in ("apple", "banana")
+        kind: _fruit_material(ur5e, assets, kind) for kind in ("apple", "banana", "pear")
     }
     for body_name, kind, scale, spawn_z in FRUIT_SPECS:
         visual_mesh = ur5e.add_mesh(
@@ -164,7 +198,7 @@ def build_official_scene(timestep: float):
             conaffinity=0,
             group=2,
         )
-        nominal_mass = 0.068 if kind == "apple" else 0.066
+        nominal_mass = {"apple": 0.068, "banana": 0.066, "pear": 0.075}[kind]
         body.add_geom(
             name=f"{body_name}_collision",
             type=mujoco.mjtGeom.mjGEOM_MESH,

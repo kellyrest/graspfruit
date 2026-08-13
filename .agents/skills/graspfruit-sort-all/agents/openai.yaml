@@ -1,0 +1,4 @@
+interface:
+  display_name: "GraspFruit Sort All"
+  short_description: "Closed-loop Qwen3-VL sorting for all nine fruit"
+  default_prompt: "Use $graspfruit-sort-all to sort every apple, banana, and green pear into its assigned bin."

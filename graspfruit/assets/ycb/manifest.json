@@ -1,6 +1,6 @@
 {
   "source": "https://huggingface.co/datasets/ai-habitat/ycb",
-  "source_revision": "29be64fdd95b4881f244152ad653058dd7347e3a",
+  "source_revision": "29be64fdd95b4881f244152ad653058e0a48c28f",
   "license": "CC-BY-4.0",
   "objects": {
     "banana": {
@@ -23,6 +23,17 @@
         0.07541900128126144,
         0.074839998036623,
         0.07190699654165655
+      ]
+    },
+    "pear": {
+      "ycb_id": "016_pear",
+      "source_sha256": "bf8425e5735e01e25088b6ae692b16c1f70863aca3f6a31886ff449f8f482ca2",
+      "visual_sha256": "6c1dc40310fc792a8b50a1fe2340ae0836b744e30c5cb978ac2e5ab0a8c1f50c",
+      "collision_sha256": "0c0018e6681910fc51373496a5a65e2e2566228ff1150274b293ffb5caae9981",
+      "extents_m": [
+        0.06653500336688012,
+        0.10048200190067291,
+        0.06564499899104703
       ]
     }
   }

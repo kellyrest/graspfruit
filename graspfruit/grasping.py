@@ -188,13 +188,99 @@ class GraspNetPlanner:
             )
             if len(candidates) >= self.config.max_candidates:
                 break
+        # The decision camera is deliberately overhead, so the most reliable
+        # grasp is the RGB-D centre of the segmented instance with a vertical
+        # approach.  GraspNet candidates remain valuable alternatives for
+        # unusual poses, but its highest-scoring surface pose can sit near a
+        # curved fruit edge and let the fingers close above the object.
+        top_down = self._top_down_fallback(
+            observation, organized, target_mask, excluded_poses, len(group)
+        )
+        candidates = top_down + candidates
         if not candidates:
             summary = ", ".join(f"{name}={count}" for name, count in filter_counts.items())
             raise PipelineError(
                 PipelineState.PLAN_GRASP,
-                f"no collision-free reachable grasps ({summary})",
+                f"no collision-free reachable grasps ({summary}; top_down_fallback=0)",
             )
-        return sorted(candidates, key=lambda candidate: candidate.score, reverse=True)
+        target_center_world = (
+            observation.camera_to_world @ np.r_[np.median(target_points, axis=0), 1.0]
+        )[:3]
+        # Network score alone can favour a high-confidence surface-edge grasp.
+        # Prefer candidates close to the SAM RGB-D centre while retaining the
+        # score as a secondary term; this reduces gripper closure near misses.
+        return sorted(
+            candidates,
+            key=lambda candidate: (
+                0 if "rgbd_top_down_primary" in candidate.filters_passed else 1,
+                float(np.linalg.norm(candidate.pose_world[:3, 3] - target_center_world))
+                - 0.015 * candidate.score
+            ),
+        )
+
+    def _top_down_fallback(
+        self,
+        observation: Observation,
+        organized_points_camera: np.ndarray,
+        target_mask: np.ndarray,
+        excluded_poses: Sequence[np.ndarray],
+        source_index: int,
+    ) -> list[GraspCandidate]:
+        """Build a perception-only top-down candidate after GraspNet exhaustion."""
+        # A curved banana's point-cloud median can lie in the empty space
+        # inside its arc. Select the mask's most interior pixel instead.
+        distance = cv2.distanceTransform(target_mask.astype(np.uint8), cv2.DIST_L2, 5)
+        center_v, center_u = np.unravel_index(np.argmax(distance), distance.shape)
+        center_camera = organized_points_camera[center_v, center_u]
+        if not np.isfinite(center_camera).all() or center_camera[2] <= 0:
+            center_camera = np.median(organized_points_camera[target_mask], axis=0)
+        center_world = (observation.camera_to_world @ np.r_[center_camera, 1.0])[:3]
+        # RGB-D observes the upper surface, while the Robotiq pinch site must
+        # descend into the fruit's mid-section before closing.  This offset is
+        # relative to the perceived surface and does not use simulator truth.
+        center_world[2] = max(0.065, center_world[2] - 0.025)
+        base_rotation = np.asarray(
+            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
+            dtype=float,
+        )
+        world_to_camera = np.linalg.inv(observation.camera_to_world)
+        for yaw_deg in (0, -30, 30, -60, 60, 90):
+            yaw = math.radians(yaw_deg)
+            yaw_rotation = np.asarray(
+                [
+                    [math.cos(yaw), -math.sin(yaw), 0.0],
+                    [math.sin(yaw), math.cos(yaw), 0.0],
+                    [0.0, 0.0, 1.0],
+                ]
+            )
+            world_pose = np.eye(4)
+            world_pose[:3, :3] = yaw_rotation @ base_rotation
+            world_pose[:3, 3] = center_world
+            if candidate_is_excluded(world_pose, excluded_poses):
+                continue
+            path_reachable = getattr(self.robot, "grasp_path_is_reachable", None)
+            reachable = (
+                path_reachable(world_pose)
+                if path_reachable is not None
+                else self.robot.grasp_is_reachable(world_pose)
+            )
+            if not reachable or not self.robot.path_is_clear(world_pose):
+                continue
+            return [
+                GraspCandidate(
+                    pose_camera=world_to_camera @ world_pose,
+                    pose_world=world_pose,
+                    width=0.06,
+                    score=-1.0,
+                    source_index=source_index,
+                    filters_passed=[
+                        "rgbd_top_down_primary",
+                        "ik_path",
+                        "path",
+                    ],
+                )
+            ]
+        return []
 
 
 class CentroidGraspPlanner:

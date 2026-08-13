@@ -4,10 +4,13 @@
 生成实例掩码，GraspNet 预测 6D 抓取，MuJoCo 中的 UR5e + Robotiq 2F-85 完成抓放，
 最后通过视觉证据验证抓取和入篮结果。
 
-> 当前场景包含 YCB 扫描苹果/香蕉以及蓝、绿两个果篮。MuJoCo 真值只用于测试与
+> 当前场景包含 3 个苹果、3 根香蕉、3 只青绿色鸭梨，以及蓝、绿两个果篮。
+> 固定映射为苹果→蓝框，香蕉和鸭梨→绿框。MuJoCo 真值只用于测试与
 > episode 结束后的评分，不参与运行时决策。
 
 ## Demo
+
+### v0.1 · 单件抓放
 
 | Apple → blue bin | Banana → green bin |
 |:---:|:---:|
@@ -16,6 +19,17 @@
 
 GIF 为约 1.5× 加速预览；MP4 保留真实仿真时长。两个演示均使用 VLM API + SAM2 +
 GraspNet，不是 mock perception。
+
+### v0.2 · 9 件水果全量分拣
+
+| 俯视决策视角 | 前向展示视角 |
+|:---:|:---:|
+| [![v0.2 overhead sort-all demo](docs/media/v0.2_sort_all_overhead_2x.gif)](docs/media/v0.2_sort_all_overhead_2x.mp4) | [![v0.2 front sort-all demo](docs/media/v0.2_sort_all_front_2x.gif)](docs/media/v0.2_sort_all_front_2x.mp4) |
+| [`2× MP4`](docs/media/v0.2_sort_all_overhead_2x.mp4) | [`2× MP4`](docs/media/v0.2_sort_all_front_2x.mp4) |
+
+v0.2 在同一场景中完成 9/9 全量分拣：3 个苹果进入蓝框，3 根香蕉和 3 只青绿色
+鸭梨进入绿框。俯视画面是 Qwen3-VL、SAM2 和抓取规划使用的视觉信号；前向画面仅同步
+录制用于展示。两列演示均为 2× 加速，完整闭环仍逐件执行观察、抓放和视觉验证。
 
 ## Pipeline
 
@@ -29,7 +43,7 @@ OBSERVE → GROUND → SEGMENT → PLAN_GRASP → PICK → VERIFY_PICK
 - **Plan**：目标掩码点云进入 GraspNet；候选依次经过碰撞、NMS、宽度、接近方向和
   完整 IK 路径过滤。
 - **Execute**：官方 UR5e/2F-85 模型执行预抓取、下降、闭合、抬升、入篮、释放、撤离。
-- **Verify**：图像运动验证抓取，果篮区域深度变化验证放置；失败最多重试三次。
+- **Verify**：图像运动验证抓取，果篮区域深度变化验证放置；失败最多重试五次。
 
 ## 已验证环境
 
@@ -89,7 +103,7 @@ API Key 只从环境变量读取，不要写入 YAML 或提交到 Git：
 ```powershell
 $env:GRASPFRUIT_VLM_API_KEY = "sk-..."
 $env:GRASPFRUIT_VLM_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-$env:GRASPFRUIT_VLM_MODEL = "qwen-vl-max"
+$env:GRASPFRUIT_VLM_MODEL = "qwen3-vl-plus"
 ```
 
 如需持久保存，可使用 Windows 用户环境变量；重启终端后才会生效。
@@ -107,6 +121,18 @@ python -m pytest -q
 
 ## 运行
 
+全量分拣 9 个水果（功能 1）：
+
+```powershell
+python -m graspfruit.demo --sort-all --seed 7 --record
+```
+
+全量模式会对每件水果重新执行观察、定位、分割、抓取规划、抓放和视觉验证；任一件未验证即停止，
+最终结果写入 `sort_result.json`。项目级 Agent 操作约束见
+`.agents/skills/graspfruit-sort-all/SKILL.md`。
+
+单件自然语言抓放：
+
 ```powershell
 python -m graspfruit.demo `
   --command "把香蕉左边较小的苹果放进蓝色篮子" `
@@ -117,6 +143,7 @@ python -m graspfruit.demo `
 不传 `--command` 时进入终端交互。`--headless` 关闭 Viewer。`--record` 会生成：
 
 - `replay.mp4`：按仿真时间采样的连续 30 FPS 动作；
+- `presentation_replay.mp4`：与俯视流同步的前向展示视角，仅用于观看，不参与视觉决策；
 - `summary.mp4`：抓前、掩码、抓后和放后等关键帧摘要；
 - RGB-D、VLM 原始/解析输出、SAM 掩码、候选、事件日志和 `result.json`。
 
@@ -170,7 +197,7 @@ graspfruit/
   未复制其实现；
 - UR5e 与 Robotiq 2F-85：[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie)，
   随附各模型许可；
-- 苹果/香蕉：[YCB Object and Model Set](https://www.ycbbenchmarks.com/)，本仓库使用的
+- 苹果/香蕉/鸭梨：[YCB Object and Model Set](https://www.ycbbenchmarks.com/)，本仓库使用的
   扫描网格来自标记为 CC BY 4.0 的 `ai-habitat/ycb` 镜像，详见
   [`graspfruit/assets/ycb`](graspfruit/assets/ycb/);
 - SAM2：Apache-2.0；

@@ -14,15 +14,22 @@ from graspfruit.config import SimulationConfig
 from graspfruit.models import BinName, GraspCandidate
 from graspfruit.simulation import MujocoFruitEnv
 
-CASES = ((1, "apple", BinName.BLUE), (3, "banana", BinName.GREEN))
+CASES = (
+    (1, "apple", BinName.BLUE),
+    (3, "banana", BinName.GREEN),
+    (8, "pear", BinName.GREEN),
+)
 GRASPNET_TOP_DOWN = np.asarray(
     [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]]
 )
 
 
 def inside_bin(position: np.ndarray, destination: BinName) -> bool:
-    center_y = -0.50 if destination == BinName.BLUE else 0.50
-    return abs(position[0] - 0.27) < 0.12 and abs(position[1] - center_y) < 0.10
+    center = {
+        BinName.BLUE: (0.27, -0.50),
+        BinName.GREEN: (0.27, 0.50),
+    }[destination]
+    return abs(position[0] - center[0]) < 0.12 and abs(position[1] - center[1]) < 0.10
 
 
 def main() -> int:

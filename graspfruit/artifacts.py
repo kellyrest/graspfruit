@@ -18,7 +18,10 @@ class RunArtifacts:
         self.path.mkdir(parents=True, exist_ok=False)
         self.events_path = self.path / "events.jsonl"
         self.summary_frames: list[np.ndarray] = []
-        self.motion_frames: list[np.ndarray] = []
+        self._motion_writer = None
+        self._presentation_writer = None
+        self.motion_frame_count = 0
+        self.presentation_frame_count = 0
         self.video_fps = 30
         self.record_video = record_video
         self.write_json("run.json", {"command": command, "seed": seed, "created_at": time.time()})
@@ -54,7 +57,32 @@ class RunArtifacts:
     def motion_frame(self, rgb: np.ndarray) -> None:
         """Receive a frame sampled from MuJoCo simulation time."""
         if self.record_video:
-            self.motion_frames.append(rgb.copy())
+            self._motion_writer = self._append_stream_frame(
+                self._motion_writer, "replay.mp4", rgb
+            )
+            self.motion_frame_count += 1
+
+    def presentation_motion_frame(self, rgb: np.ndarray) -> None:
+        """Receive the synchronised front-view presentation frame."""
+        if self.record_video:
+            self._presentation_writer = self._append_stream_frame(
+                self._presentation_writer, "presentation_replay.mp4", rgb
+            )
+            self.presentation_frame_count += 1
+
+    def _append_stream_frame(self, writer, name: str, rgb: np.ndarray):
+        if writer is None:
+            import imageio.v2 as imageio
+
+            writer = imageio.get_writer(
+                self.path / name,
+                fps=self.video_fps,
+                codec="libx264",
+                quality=8,
+                macro_block_size=None,
+            )
+        writer.append_data(rgb)
+        return writer
 
     def grounding(self, decision: GroundingDecision, raw: str | None = None) -> None:
         self.write_json("grounding.json", decision)
@@ -92,19 +120,12 @@ class RunArtifacts:
         try:
             import imageio.v2 as imageio
 
-            # replay.mp4 is the actual continuous MuJoCo motion.  Frames are
-            # sampled against simulation time, so playback is smooth even
-            # when inference and rendering have variable wall-clock latency.
-            if self.motion_frames:
-                with imageio.get_writer(
-                    self.path / "replay.mp4",
-                    fps=self.video_fps,
-                    codec="libx264",
-                    quality=8,
-                    macro_block_size=None,
-                ) as writer:
-                    for frame in self.motion_frames:
-                        writer.append_data(frame)
+            if self._motion_writer is not None:
+                self._motion_writer.close()
+                self._motion_writer = None
+            if self._presentation_writer is not None:
+                self._presentation_writer.close()
+                self._presentation_writer = None
             # Keep the old sparse diagnostic images under an honest name.
             if self.summary_frames:
                 with imageio.get_writer(
@@ -114,3 +135,42 @@ class RunArtifacts:
                         writer.append_data(frame)
         except Exception as exc:  # noqa: BLE001 - recording failure must not fail robot cleanup
             self.event(PipelineState.FAILED, 0, "video export failed", error=str(exc))
+
+    def scope(self, prefix: str) -> ScopedRunArtifacts:
+        """Namespace one item while sharing events and continuous video."""
+        return ScopedRunArtifacts(self, prefix)
+
+
+class ScopedRunArtifacts:
+    """Per-item artifact names backed by one top-level sorting run."""
+
+    def __init__(self, parent: RunArtifacts, prefix: str):
+        self.parent = parent
+        self.prefix = prefix
+        self.path = parent.path
+
+    def _name(self, name: str) -> str:
+        return f"{self.prefix}_{name}"
+
+    def write_json(self, name: str, value: Any) -> None:
+        self.parent.write_json(self._name(name), value)
+
+    def event(self, state: PipelineState, attempt: int, message: str, **details: Any) -> None:
+        self.parent.event(state, attempt, message, item=self.prefix, **details)
+
+    def observation(self, name: str, observation: Observation) -> None:
+        self.parent.observation(self._name(name), observation)
+
+    def grounding(self, decision: GroundingDecision, raw: str | None = None) -> None:
+        self.parent.write_json(self._name("grounding.json"), decision)
+        if raw:
+            (self.path / self._name("vlm_raw.txt")).write_text(raw, encoding="utf-8")
+
+    def segmentation(self, name: str, result: SegmentationResult) -> None:
+        self.parent.segmentation(self._name(name), result)
+
+    def overlay(self, name: str, *args, **kwargs) -> None:
+        self.parent.overlay(self._name(name), *args, **kwargs)
+
+    def finalize(self) -> None:
+        pass

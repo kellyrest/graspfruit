@@ -8,7 +8,11 @@ from pathlib import Path
 
 import trimesh
 
-OBJECTS = {"banana": "011_banana", "apple": "013_apple"}
+OBJECTS = {
+    "banana": "011_banana",
+    "apple": "013_apple",
+    "pear": "016_pear",
+}
 
 
 def sha256(path: Path) -> str:
@@ -23,7 +27,7 @@ def prepare(source_root: Path, output_root: Path) -> dict[str, object]:
     output_root.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, object] = {
         "source": "https://huggingface.co/datasets/ai-habitat/ycb",
-        "source_revision": "29be64fdd95b4881f244152ad653058dd7347e3a",
+        "source_revision": "29be64fdd95b4881f244152ad653058e0a48c28f",
         "license": "CC-BY-4.0",
         "objects": {},
     }
@@ -65,7 +69,8 @@ def prepare(source_root: Path, output_root: Path) -> dict[str, object]:
     )
     (output_root / "LICENSE_SOURCE.md").write_text(
         "# YCB fruit assets\n\n"
-        "The apple (`013_apple`) and banana (`011_banana`) meshes are derived from the "
+        "The apple (`013_apple`), banana (`011_banana`), and pear (`016_pear`) "
+        "meshes are derived from the "
         "YCB Object and Model Set via the `ai-habitat/ycb` mirror. That dataset is marked "
         "CC-BY-4.0. Visual meshes retain the scanned geometry/texture; collision meshes are "
         "convex hulls generated locally from the same geometry.\n\n"

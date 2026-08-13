@@ -57,6 +57,23 @@ class GroundingDecision(BaseModel):
     destination: BinName
     confidence: float = Field(ge=0.0, le=1.0)
 
+    @model_validator(mode="after")
+    def validate_class_route(self) -> GroundingDecision:
+        routes = {
+            "apple": BinName.BLUE,
+            "banana": BinName.GREEN,
+            "pear": BinName.GREEN,
+        }
+        normalized = self.target_name.strip().lower()
+        if normalized not in routes:
+            raise ValueError(f"unsupported fruit class: {self.target_name}")
+        if self.destination != routes[normalized]:
+            raise ValueError(
+                f"invalid route: {normalized} must go to {routes[normalized].value}"
+            )
+        self.target_name = normalized
+        return self
+
     @field_validator("bbox_norm")
     @classmethod
     def validate_bbox(cls, value: tuple[float, float, float, float]):

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 
 class RuntimeConfig(BaseModel):
-    max_attempts: int = Field(default=3, ge=1, le=10)
+    max_attempts: int = Field(default=5, ge=1, le=10)
     seed: int = 7
     headless: bool = False
     record: bool = False
@@ -17,7 +17,7 @@ class RuntimeConfig(BaseModel):
 
 
 class VLMConfig(BaseModel):
-    model: str = "qwen-vl-max"
+    model: str = "qwen3-vl-plus"
     base_url: str | None = None
     api_key: str | None = None
     timeout_seconds: float = 45

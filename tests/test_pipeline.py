@@ -1,6 +1,8 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
+from pydantic import ValidationError
 
 from graspfruit.artifacts import RunArtifacts
 from graspfruit.models import (
@@ -84,3 +86,25 @@ def test_retry_limit_and_no_motion_on_empty_candidates(tmp_path):
     # redundant home trajectory here used to make the viewer appear to move
     # during PLAN_GRASP, so the safety invariant is strictly zero commands.
     assert robot.safe == 0
+
+
+def test_pear_routes_to_green_bin():
+    decision = GroundingDecision(
+        target_name="pear",
+        reasoning="green pear shares the green bin",
+        bbox_norm=(0.1, 0.1, 0.2, 0.3),
+        destination="green_bin",
+        confidence=1,
+    )
+    assert decision.destination is BinName.GREEN
+
+
+def test_wrong_fruit_to_bin_route_is_rejected_before_motion():
+    with pytest.raises(ValidationError, match="pear must go to green_bin"):
+        GroundingDecision(
+            target_name="pear",
+            reasoning="wrong model output",
+            bbox_norm=(0.1, 0.1, 0.2, 0.3),
+            destination="blue_bin",
+            confidence=1,
+        )

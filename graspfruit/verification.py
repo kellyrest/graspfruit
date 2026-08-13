@@ -11,6 +11,11 @@ BIN_WORLD_CENTERS = {
     BinName.GREEN: np.asarray([0.27, 0.50, 0.095]),
 }
 
+BIN_HALF_FOOTPRINTS = {
+    BinName.BLUE: (0.12, 0.10),
+    BinName.GREEN: (0.16, 0.13),
+}
+
 
 def mask_iou(a: np.ndarray, b: np.ndarray) -> float:
     union = int((a | b).sum())
@@ -23,6 +28,12 @@ class VisualVerifier:
         gray_after = cv2.cvtColor(after.rgb, cv2.COLOR_RGB2GRAY)
         change = cv2.absdiff(gray_before, gray_after)
         changed_ratio = float((change[initial.mask] > 20).mean()) if initial.mask.any() else 0.0
+        rgb_distance = np.linalg.norm(
+            before.rgb.astype(np.float32) - after.rgb.astype(np.float32), axis=2
+        )
+        rgb_changed_ratio = (
+            float((rgb_distance[initial.mask] > 40).mean()) if initial.mask.any() else 0.0
+        )
         tracked_moved = False
         movement = 0.0
         object_radius = float(np.sqrt(max(int(initial.mask.sum()), 1) / np.pi))
@@ -30,14 +41,28 @@ class VisualVerifier:
         if tracked is not None:
             movement = float(np.linalg.norm(np.asarray(tracked.center_xy) - np.asarray(initial.center_xy)))
             tracked_moved = movement > movement_threshold
-        success = changed_ratio > 0.35 and (tracked is None or tracked_moved)
-        confidence = min(1.0, 0.6 * changed_ratio + (0.4 if tracked_moved else 0.15))
+        # Optical flow may lock onto newly exposed table texture after the
+        # fruit is lifted and falsely report a stationary target. Accept the
+        # independent disappearance evidence only when both grayscale and
+        # full-RGB changes cover most of the original object mask.
+        region_cleared = changed_ratio > 0.35 and rgb_changed_ratio > 0.55
+        success = changed_ratio > 0.35 and (
+            tracked is None or tracked_moved or region_cleared
+        )
+        confidence = min(
+            1.0,
+            0.45 * changed_ratio
+            + 0.35 * rgb_changed_ratio
+            + (0.20 if tracked_moved or region_cleared else 0.05),
+        )
         return VerificationEvidence(
             success=success,
             confidence=confidence,
             reason="target left its original image region" if success else "target appears to remain at pickup",
             measurements={
                 "changed_ratio": changed_ratio,
+                "rgb_changed_ratio": rgb_changed_ratio,
+                "original_region_cleared": region_cleared,
                 "tracked_motion_px": movement,
                 "movement_threshold_px": movement_threshold,
                 "initial_object_radius_px": object_radius,
@@ -50,7 +75,7 @@ class VisualVerifier:
         # large pick-to-place motion.  It remains a runtime visual test: no
         # fruit identity or MuJoCo body pose is consulted.
         center = BIN_WORLD_CENTERS[destination]
-        half_x, half_y = 0.12, 0.10
+        half_x, half_y = BIN_HALF_FOOTPRINTS[destination]
         world_to_camera = np.linalg.inv(observation.camera_to_world)
         corners = []
         for dx, dy in ((-half_x, -half_y), (half_x, -half_y), (half_x, half_y), (-half_x, half_y)):

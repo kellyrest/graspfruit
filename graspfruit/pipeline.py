@@ -19,6 +19,7 @@ class ClosedLoopPipeline:
     verifier: Verifier
     artifacts: RunArtifacts
     max_attempts: int = 3
+    finalize_artifacts: bool = True
 
     def run(self, command: str) -> ExecutionResult:
         started = time.perf_counter()
@@ -171,7 +172,8 @@ class ClosedLoopPipeline:
             self.artifacts.write_json("result.json", result)
             return result
         finally:
-            self.artifacts.finalize()
+            if self.finalize_artifacts:
+                self.artifacts.finalize()
 
     def _event(self, state: PipelineState, attempt: int, message: str, **details) -> None:
         print(f"[{state.value}] {message}")

@@ -16,7 +16,7 @@ from .models import BinName, GroundingDecision, PipelineError, PipelineState
 SYSTEM_PROMPT = """你是机器人抓取系统的视觉定位模块。根据单张图像和中文指令，选择唯一的水果和目标果篮。
 图像坐标原点在左上角。只输出一个 JSON 对象，不要使用 Markdown：
 {
-  "target_name": "apple|banana",
+  "target_name": "apple|banana|pear",
   "attributes": ["small", "rightmost"],
   "relation": "用于消歧的空间关系",
   "reasoning": "简短且可审计的选择依据",
@@ -24,7 +24,9 @@ SYSTEM_PROMPT = """你是机器人抓取系统的视觉定位模块。根据单�
   "destination": "blue_bin|green_bin",
   "confidence": 0.0
 }
-bbox_norm 必须是 0 到 1 的归一化 xyxy。场景中只有苹果和香蕉，不要输出 orange。
+bbox_norm 必须是 0 到 1 的归一化 xyxy。场景中只有红苹果、黄香蕉和青绿色鸭梨。
+固定分类规则是苹果进入蓝框、香蕉和鸭梨进入绿框，不得改变映射。
+只选择桌面待分拣区域内的水果，不要选择已经放在任一框内的水果。
 先逐一比较同类实例的大小和空间关系，再给出紧贴目标且不包含相邻水果的框。
 如果指令无法唯一消歧，将 confidence 设为 0 并解释歧义；不得猜测不存在的物体或果篮。"""
 
@@ -110,6 +112,8 @@ class HeuristicVLM:
         destination = BinName.GREEN if "绿" in command else BinName.BLUE
         if "香蕉" in command:
             name, color = "banana", (200, 170, 20)
+        elif "梨" in command:
+            name, color = "pear", (145, 170, 25)
         else:
             name, color = "apple", (190, 25, 25)
         delta = np.linalg.norm(rgb.astype(float) - np.asarray(color), axis=2)
