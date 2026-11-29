@@ -6,6 +6,9 @@ from pathlib import Path
 
 import numpy as np
 
+TABLE_TOP_Z = 0.07
+TABLE_HALF_THICKNESS = 0.035
+
 FRUIT_SPECS = (
     ("apple_0", "apple", 1.10, 0.075),
     ("apple_1", "apple", 0.86, 0.062),
@@ -78,7 +81,7 @@ def _add_bin(
         )
 
 
-def build_official_scene(timestep: float):
+def build_official_scene(timestep: float, physics_grasp: bool = False):
     """Return a compiled UR5e + Robotiq 2F-85 + YCB fruit model."""
     import mujoco
 
@@ -101,7 +104,10 @@ def build_official_scene(timestep: float):
     ur5e.option.integrator = mujoco.mjtIntegrator.mjINT_RK4
     ur5e.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     ur5e.option.impratio = 10
-    ur5e.body("base").pos = np.asarray([-0.30, 0.0, 0.05])
+    # Mount the base flange on the tabletop.  The official shoulder capsule
+    # extends down to 3 mm above that mounting plane; lowering the base into
+    # the table by 20 mm otherwise creates a persistent 17 mm penetration.
+    ur5e.body("base").pos = np.asarray([-0.30, 0.0, TABLE_TOP_Z])
 
     world = ur5e.worldbody
     sky = ur5e.add_texture(
@@ -123,8 +129,8 @@ def build_official_scene(timestep: float):
     world.add_geom(
         name="table",
         type=mujoco.mjtGeom.mjGEOM_BOX,
-        pos=[0.38, 0, 0.035],
-        size=[0.68, 0.66, 0.035],
+        pos=[0.38, 0, TABLE_TOP_Z - TABLE_HALF_THICKNESS],
+        size=[0.68, 0.66, TABLE_HALF_THICKNESS],
         rgba=[0.72, 0.76, 0.80, 1],
         friction=[1.3, 0.01, 0.002],
     )
@@ -218,4 +224,33 @@ def build_official_scene(timestep: float):
     model.actuator_gainprm[:6, 0] *= 4.0
     model.actuator_biasprm[:6, 1] *= 4.0
     model.actuator_biasprm[:6, 2] *= 2.0
+    if physics_grasp:
+        # The stock Menagerie 2F-85 silicone pads set priority=1 with low
+        # sliding friction (0.6-0.7) and condim=3 (no torsional friction),
+        # overriding the fruit's friction parameters and limiting the tendon
+        # force to +/-5 N. For pure-physics grasping (no kinematic attach),
+        # enable torsional friction (condim=4), realistic high-friction
+        # silicone pads, compliant contact impedance, and stronger finger force.
+        for pad_name in (
+            "gripper_right_pad1",
+            "gripper_right_pad2",
+            "gripper_left_pad1",
+            "gripper_left_pad2",
+        ):
+            gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, pad_name)
+            if gid >= 0:
+                model.geom_condim[gid] = 4
+                model.geom_friction[gid] = np.asarray([1.8, 0.04, 0.006])
+                model.geom_solref[gid] = np.asarray([0.005, 1.0])
+                model.geom_solimp[gid] = np.asarray([0.95, 0.995, 0.001, 0.5, 2.0])
+        for body_name, _, _, _ in FRUIT_SPECS:
+            gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"{body_name}_collision")
+            if gid >= 0:
+                model.geom_condim[gid] = 4
+        finger_act = mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_ACTUATOR, "gripper_fingers_actuator"
+        )
+        if finger_act >= 0:
+            model.actuator_forcerange[finger_act] = np.asarray([-16.0, 16.0])
+            model.actuator_biasprm[finger_act, 2] = -15.0
     return model

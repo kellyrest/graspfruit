@@ -92,6 +92,9 @@ class RunArtifacts:
     def segmentation(self, name: str, result: SegmentationResult) -> None:
         cv2.imwrite(str(self.path / f"{name}_mask.png"), result.mask.astype(np.uint8) * 255)
 
+    def save_rgb(self, name: str, rgb: np.ndarray) -> None:
+        cv2.imwrite(str(self.path / f"{name}.png"), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+
     def overlay(
         self,
         name: str,
@@ -168,6 +171,9 @@ class ScopedRunArtifacts:
 
     def segmentation(self, name: str, result: SegmentationResult) -> None:
         self.parent.segmentation(self._name(name), result)
+
+    def save_rgb(self, name: str, rgb: np.ndarray) -> None:
+        self.parent.save_rgb(self._name(name), rgb)
 
     def overlay(self, name: str, *args, **kwargs) -> None:
         self.parent.overlay(self._name(name), *args, **kwargs)

@@ -11,6 +11,8 @@ dist/
 third_party/
 checkpoints/
 runs/
+output/
+tmp/
 .env
 .env.*
 !.env.example

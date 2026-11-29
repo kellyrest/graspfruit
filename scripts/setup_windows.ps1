@@ -13,7 +13,7 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command nvcc.exe -ErrorAction SilentlyContinue)) {
     throw "nvcc.exe not found. Install CUDA Toolkit 12.8 and reopen the developer shell."
 }
-$env:TORCH_CUDA_ARCH_LIST = "12.0"
+$env:TORCH_CUDA_ARCH_LIST = "8.9"
 $env:MAX_JOBS = "2"
 # PyTorch's Windows extension builder requires this when vcvars64.bat has
 # already initialized MSVC. Without it, cpp_extension aborts before compiling.
@@ -65,3 +65,4 @@ if (-not $SkipGraspNet) {
 
 Write-Host "Setup complete. Download checkpoint-rs.tar into checkpoints\graspnet, then run:"
 Write-Host "  python -m graspfruit.env_check --strict"
+

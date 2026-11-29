@@ -47,4 +47,7 @@ def test_top_down_fallback_uses_rgbd_center_and_reachability():
 
     assert len(candidates) == 1
     np.testing.assert_allclose(candidates[0].pose_world[:3, 3], [0.1, 0.2, 0.275])
+    rotation = candidates[0].pose_world[:3, :3]
+    np.testing.assert_allclose(rotation.T @ rotation, np.eye(3))
+    assert np.isclose(np.linalg.det(rotation), 1.0)
     assert "rgbd_top_down_primary" in candidates[0].filters_passed

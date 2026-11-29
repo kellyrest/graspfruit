@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 
 def depth_to_points(depth_m: np.ndarray, intrinsics: np.ndarray) -> np.ndarray:
@@ -41,4 +42,15 @@ def rotation_angle_degrees(a: np.ndarray, b: np.ndarray) -> float:
     delta = a[:3, :3].T @ b[:3, :3]
     value = np.clip((np.trace(delta) - 1) / 2, -1.0, 1.0)
     return float(np.degrees(np.arccos(value)))
+
+
+def rotation_vector_error(current: np.ndarray, target: np.ndarray) -> np.ndarray:
+    """Return the world-frame correction from current to target, in radians.
+
+    The SO(3) logarithm retains the rotation magnitude near pi, where the
+    corresponding-axis cross-product error vanishes. At exactly pi either
+    sign of the rotation axis represents the same correction.
+    """
+    relative = np.asarray(target, dtype=np.float64) @ np.asarray(current, dtype=np.float64).T
+    return Rotation.from_matrix(relative).as_rotvec()
 

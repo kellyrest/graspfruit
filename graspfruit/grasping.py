@@ -239,13 +239,18 @@ class GraspNetPlanner:
         # descend into the fruit's mid-section before closing.  This offset is
         # relative to the perceived surface and does not use simulator truth.
         center_world[2] = max(0.065, center_world[2] - 0.025)
+        pts_cam = organized_points_camera[target_mask]
+        pts_world = (
+            observation.camera_to_world[:3, :3] @ pts_cam.T
+        ).T + observation.camera_to_world[:3, 3]
+        preferred_yaw = _estimate_short_axis_yaw(pts_world)
         base_rotation = np.asarray(
-            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
+            [[0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0]],
             dtype=float,
         )
         world_to_camera = np.linalg.inv(observation.camera_to_world)
-        for yaw_deg in (0, -30, 30, -60, 60, 90):
-            yaw = math.radians(yaw_deg)
+        for offset_deg in (0, -15, 15, -30, 30, -60, 60, 90):
+            yaw = preferred_yaw + math.radians(offset_deg)
             yaw_rotation = np.asarray(
                 [
                     [math.cos(yaw), -math.sin(yaw), 0.0],
@@ -283,6 +288,26 @@ class GraspNetPlanner:
         return []
 
 
+def _estimate_short_axis_yaw(points_world: np.ndarray) -> float:
+    """Estimate world-XY gripper closing yaw aligned with the object's minor axis.
+
+    For elongated objects like bananas, aligning the parallel-jaw closing axis
+    with the narrowest horizontal cross-section (orthogonal to the major PCA
+    axis) is essential for stable force-closure under pure-physics contact.
+    """
+    if len(points_world) < 10:
+        return 0.0
+    xy = np.asarray(points_world[:, :2], dtype=float)
+    centered = xy - xy.mean(axis=0, keepdims=True)
+    cov = (centered.T @ centered) / max(len(centered) - 1, 1)
+    eigvals, eigvecs = np.linalg.eigh(cov)
+    # Only orient when the footprint has noticeable elongation; otherwise 0 deg.
+    if eigvals[1] <= 1e-8 or (eigvals[1] / max(eigvals[0], 1e-8)) < 1.35:
+        return 0.0
+    minor = eigvecs[:, 0]
+    return float(math.atan2(minor[1], minor[0]))
+
+
 class CentroidGraspPlanner:
     """Development-only planner that produces a top-down grasp at the mask centroid."""
 
@@ -290,16 +315,32 @@ class CentroidGraspPlanner:
         self.robot = robot
 
     def plan(self, observation, segmentation, excluded_poses):
-        points = depth_to_points(observation.depth_m, observation.intrinsics)[segmentation.mask]
-        points = points[np.isfinite(points).all(axis=1) & (points[:, 2] > 0)]
-        if len(points) == 0:
+        organized = depth_to_points(observation.depth_m, observation.intrinsics)
+        valid_mask = segmentation.mask & np.isfinite(observation.depth_m) & (observation.depth_m > 0)
+        if not valid_mask.any():
             raise PipelineError(PipelineState.PLAN_GRASP, "mock planner has no valid points")
-        center = np.median(points, axis=0)
-        # GraspNet convention: local x is approach. Point it along world down.
-        rotation_world = np.asarray([[0, 1, 0], [0, 0, 1], [-1, 0, 0]], dtype=float)
+        distance = cv2.distanceTransform(valid_mask.astype(np.uint8), cv2.DIST_L2, 5)
+        center_v, center_u = np.unravel_index(np.argmax(distance), distance.shape)
+        center = organized[center_v, center_u]
+        if not np.isfinite(center).all() or center[2] <= 0:
+            center = np.median(organized[valid_mask], axis=0)
+        pts_cam = organized[valid_mask]
+        pts_world = (observation.camera_to_world[:3, :3] @ pts_cam.T).T + observation.camera_to_world[:3, 3]
+        preferred_yaw = _estimate_short_axis_yaw(pts_world)
+        # GraspNet convention: local +X is approach (world -Z); proper right-handed SO(3).
+        base_rotation = np.asarray([[0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0]], dtype=float)
+        yaw_rotation = np.asarray(
+            [
+                [math.cos(preferred_yaw), -math.sin(preferred_yaw), 0.0],
+                [math.sin(preferred_yaw), math.cos(preferred_yaw), 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=float,
+        )
         world_pose = np.eye(4)
-        world_pose[:3, :3] = rotation_world
+        world_pose[:3, :3] = yaw_rotation @ base_rotation
         world_pose[:3, 3] = (observation.camera_to_world @ np.r_[center, 1])[:3]
+        world_pose[2, 3] = max(0.065, world_pose[2, 3] - 0.025)
         if candidate_is_excluded(world_pose, excluded_poses):
             world_pose[0, 3] += 0.02
         camera_pose = np.linalg.inv(observation.camera_to_world) @ world_pose

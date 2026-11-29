@@ -29,3 +29,27 @@ simulation:
   settle_steps: 500
   control_steps: 160
   timestep: 0.002
+  grasp_mode: assist
+  motion_planner: direct
+  max_joint_speed_rad_s: 1.0
+  held_joint_speed_rad_s: 0.55
+  slip_check_enabled: true
+  obstacle_margin_m: 0.012
+  rrt_max_iterations: 800
+  rrt_timeout_seconds: 1.5
+evaluation:
+  enabled: true
+  include_instance_masks: true
+grounding:
+  mode: direct_bbox
+  height_above_table_m: 0.008
+  min_cluster_pixels: 120
+  cluster_radius_m: 0.018
+  refine_with_segmenter: true
+semantic:
+  backend: hsv
+  clip_model: ViT-B-32
+  clip_pretrained: laion2b_s34b_b79k
+  clip_device: auto
+  clip_min_probability: 0.50
+  clip_min_margin: 0.15

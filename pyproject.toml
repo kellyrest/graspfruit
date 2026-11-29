@@ -22,6 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 sim = ["mujoco>=3.3,<4", "imageio[ffmpeg]>=2.35,<3"]
+clip = ["open-clip-torch>=2.24,<5", "Pillow>=10,<13"]
 dev = ["pytest>=8,<10", "pytest-cov>=5,<8", "ruff>=0.9,<1"]
 
 [project.scripts]

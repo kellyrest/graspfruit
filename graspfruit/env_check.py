@@ -37,10 +37,20 @@ def run_checks(formal: bool = True) -> list[Check]:
     try:
         import torch
 
-        checks.append(Check("CUDA available", torch.cuda.is_available(), torch.version.cuda or "none", formal))
-        if torch.cuda.is_available():
+        cuda_available = torch.cuda.is_available()
+        checks.append(Check("CUDA available", cuda_available, torch.version.cuda or "none", formal))
+        if cuda_available:
             capability = torch.cuda.get_device_capability()
-            checks.append(Check("GPU sm_120", capability >= (12, 0), f"{torch.cuda.get_device_name(0)} sm_{capability[0]}{capability[1]}", formal))
+            gpu = f"{torch.cuda.get_device_name(0)} sm_{capability[0]}{capability[1]}"
+            try:
+                # Reading the result back to the CPU waits for actual CUDA
+                # execution, rather than requiring the author's GPU model.
+                total = torch.ones(4, device="cuda").sum().item()
+                checks.append(
+                    Check("CUDA kernel execution", total == 4.0, f"{gpu}; sum={total}", formal)
+                )
+            except Exception as exc:  # noqa: BLE001 - report driver/kernel failures
+                checks.append(Check("CUDA kernel execution", False, f"{gpu}; {exc}", formal))
     except Exception as exc:  # noqa: BLE001 - diagnostic tool reports arbitrary driver failures
         checks.append(Check("PyTorch CUDA", False, str(exc), formal))
     extension = False

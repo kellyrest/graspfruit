@@ -62,11 +62,23 @@ class SAM2Segmenter:
     device: str = "cuda"
 
     def __post_init__(self) -> None:
+        checkpoint = self.config.checkpoint
+        if checkpoint is not None and not checkpoint.is_file():
+            raise FileNotFoundError(f"SAM2 checkpoint is not a file: {checkpoint}")
         try:
             from sam2.sam2_image_predictor import SAM2ImagePredictor
+            if checkpoint is not None:
+                from sam2.build_sam import HF_MODEL_ID_TO_FILENAMES, build_sam2
         except ImportError as exc:
             raise RuntimeError("SAM2 is not installed; run scripts/setup_windows.ps1") from exc
-        self.predictor = SAM2ImagePredictor.from_pretrained(self.config.model_id, device=self.device)
+        if checkpoint is None:
+            self.predictor = SAM2ImagePredictor.from_pretrained(self.config.model_id, device=self.device)
+            return
+        if self.config.model_id not in HF_MODEL_ID_TO_FILENAMES:
+            raise ValueError(f"Unsupported SAM2 model_id for local checkpoint: {self.config.model_id}")
+        config_file, _ = HF_MODEL_ID_TO_FILENAMES[self.config.model_id]
+        model = build_sam2(config_file=config_file, ckpt_path=str(checkpoint), device=self.device)
+        self.predictor = SAM2ImagePredictor(model)
 
     def segment(self, observation: Observation, bbox_xyxy: tuple[int, int, int, int]) -> SegmentationResult:
         import torch

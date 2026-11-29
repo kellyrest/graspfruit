@@ -32,6 +32,24 @@ powershell scripts/download_models.ps1 -CheckpointUrl "官方 checkpoint-rs.tar 
 
 仓库不会镜像或提交该权重。
 
+### 从本地加载 SAM2
+
+如果 Hugging Face 连接持续超时或返回 502，可以从 Meta 官方地址下载同一版本的
+[sam2.1_hiera_base_plus.pt](https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt)，
+放到 `checkpoints/sam2/sam2.1_hiera_base_plus.pt`，无需解压。
+
+在仓库根目录的 PowerShell 7 中设置本地路径：
+
+```powershell
+$env:GRASPFRUIT_SAM_CHECKPOINT = (Resolve-Path checkpoints\sam2\sam2.1_hiera_base_plus.pt).Path
+python -c "from graspfruit.config import load_config; from graspfruit.segmentation import SAM2Segmenter; SAM2Segmenter(load_config().sam); print('SAM2 本地权重加载成功')"
+python -m graspfruit.demo --command "把香蕉左边较小的苹果放进蓝色篮子" --seed 7 --record
+```
+
+设置后，SAM2 使用本地权重，不再请求 Hugging Face；VLM 仍通过原有 API 配置调用。
+也可以在自定义 YAML 的 `sam.checkpoint` 中指定路径。环境变量中的非空值优先，且仅对
+当前终端及其子进程生效；未设置本地路径时仍使用 Hugging Face 加载。
+
 ## 技术闸门
 
 ```powershell
