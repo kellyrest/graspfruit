@@ -1,15 +1,45 @@
 # GraspFruit
 
-面向原生 Windows 的闭环水果抓取实验：自然语言关系指令由 VLM 定位目标，SAM 2.1
-生成实例掩码，GraspNet 预测 6D 抓取，MuJoCo 中的 UR5e + Robotiq 2F-85 完成抓放，
-最后通过视觉证据验证抓取和入篮结果。
+面向原生 Windows 的闭环视觉语言水果抓取、三维避障规划与纯物理仿真系统：通过 **RGB-D 3D 场景图 + 外置引线 Set-of-Mark（SoM）** 驱动 VLM 选号、SAM 2.1 实例分割与 **OpenCLIP（CUDA）** 开放词汇语义门控，经 GraspNet 与 PCA 短轴对齐生成 6D 抓取，由 **全连杆 3D 碰撞检测 + 6-DOF RRT-Connect / Minimum-Jerk 轨迹规划** 控制 MuJoCo 中的 UR5e + Robotiq 2F-85 完成**纯物理接触抓放与本体滑移监测**，最终通过视觉证据与**离线 MuJoCo 真值自动评测器**完成闭环验收。
 
 完整数据流、代码阅读顺序、抓放控制、验证与重试说明见
 [GraspFruit 全流程阅读指南](docs/WORKFLOW_GUIDE.md)。
 
 > 当前场景包含 3 个苹果、3 根香蕉、3 只青绿色鸭梨，以及蓝、绿两个果篮。
-> 固定映射为苹果→蓝框，香蕉和鸭梨→绿框。MuJoCo 真值只用于测试与
-> episode 结束后的评分，不参与运行时决策。
+> 固定映射为苹果→蓝框，香蕉和鸭梨→绿框。**MuJoCo 真值严格只用于测试与
+> episode 结束后的离线评分，绝不参与运行时感知、碰撞检测或滑移判定。**
+
+## 核心架构升级（v0.3 · 控规与仿真强化）
+
+1. **RGB-D 3D 场景图 + 外置引线 SoM 神经符号定位（`--grounding-mode som_3d`）**：
+   - 运行时仅由 RGB-D 桌面平面剔除 + 3D 欧氏聚类 + SAM 2.1 精修重建 3D 场景图；
+   - 采用防重叠外置引线编号图与干净原图双图提示 VLM，再由程序基于 3D 质心与掩码内缩去飞点 OBB 体积确定性解算左右、大小与最近关系（24 种子离线体积全序命中 `24/24`）。
+2. **开放词汇 OpenCLIP 语义门控（`--semantic-backend clip`）**：
+   - 替代固定 HSV 颜色区间，支持本地权重离线加载、CUDA 自动加速与启动期预热（推理 `3263 ms → 196 ms`），并支持延迟弹出 Viewer 消除冷启动静止等待。
+3. **纯物理接触抓放 + 本体滑移/掉件检测（`--grasp-mode physics`）**：
+   - 移除辅助磁吸（`_follow_tcp`），调优 2F-85 硅胶指垫 `condim=4` 切向/扭转摩擦与渐进力闭合；引入 RGB-D 掩码 PCA 短轴闭合对齐解决香蕉等细长物体滑脱问题；
+   - 完全依赖夹爪驱动关节角与双指 `mj_contactForce` 实现 30 ms 去抖实时滑移/掉件检测及 `PLACE` 中断后视觉复核闭环。
+4. **混合 3D 全连杆碰撞检测 + 6-DOF RRT-Connect 避障规划（`--motion-planner rrt_connect`）**：
+   - 在独立 `_planning_data` 上通过 `mj_collision` 检验自碰撞与静物（桌面/篮壁）碰撞（显式屏蔽水果真值 geom），结合在线 RGB-D 非目标障碍物 3D AABB 实现混合碰撞检测；
+   - 支持 Fast-Path 直线校验、双向 RRT-Connect、贪心/随机捷径平滑与五次多项式 Minimum-Jerk 轨迹插值。
+5. **离线 MuJoCo 真值自动评测器（`evaluation.py` + `batch.py`）**：
+   - 在 `ClosedLoopPipeline.run()` 外部采集真值快照与实例掩码，自动统计 7 类关系选择器真值语义入篮率、Grounding/SAM IoU、假阳性/假阴性归因、邻物最大扰动位移与控规遥测，并自动生成 Markdown 消融报告。
+
+## 消融对比实验（同批 9 随机种子，真实模型零 Mock）
+
+同批随机场景（`seed=0..8`，覆盖「最左边的香蕉」「较小的苹果」「离香蕉最近的苹果」3 类指令各 3 组，均使用真实 `qwen3-vl-plus` + SAM 2.1 + GraspNet + 离线 MuJoCo 真值自动验收）：
+
+| 评测指标 | Baseline<br>(`direct_bbox + hsv + assist`) | 感知升级<br>(`som_3d + clip + assist`) | 完整控规版<br>(`som_3d + clip + physics + rrt_connect`) |
+|---|---:|---:|---:|
+| **Grounding 目标实例准确率** | `77.8%` | `88.9%` | **`100.0%` (`9/9`)** |
+| **Mean Grounding Box IoU** | `0.423` | `0.785` | **`0.885`** (`+109.2%`) |
+| **Mean SAM Mask IoU** | `0.545` | `0.779` | **`0.876`** (`+60.7%`) |
+| **Runner 自报 DONE** | `8/9` (`88.9%`) | **`9/9` (`100.0%`)** | `8/9` (`88.9%`) |
+| **GT 真值语义入篮率** | `6/9` (`66.7%`) | **`8/9` (`88.9%`)** | `7/9` (`77.8%`，纯物理无磁吸) |
+| **语义误抓假阳性（抓错目标）** | `22.2%` (`2/9`) | `11.1%` (`1/9`) | **`0.0%` (`0/9`)** |
+| **邻物最大物理扰动位移** | `63.0 mm` | `0.66 mm` | **`0.32 mm`** (`-99.5%`) |
+| **平均单件耗时 / 规划耗时** | `24.95 s` / N/A | `15.51 s` / N/A | `19.78 s` / **`79.6 ms`** |
+| **预检碰撞拒选 / 滑移实时检出** | N/A | N/A | **`6 次` / `2 次`（100% 检出）** |
 
 ## Demo
 
@@ -121,7 +151,7 @@ checkpoints/graspnet/checkpoint-rs.tar
 powershell scripts\download_models.ps1 -CheckpointUrl "<official-direct-url>"
 ```
 
-SAM2 权重在首次加载时由 Hugging Face 下载并缓存。
+SAM2 权重在首次加载时由 Hugging Face 下载并缓存。使用 OpenCLIP 语义门控（`--semantic-backend clip`）时，可将 `ViT-B-32` (`laion2b_s34b_b79k`) 权重放置到 `checkpoints/clip/open_clip_model.safetensors` 实现完全离线加载（或通过 `GRASPFRUIT_CLIP_CHECKPOINT` 指定路径）。
 
 ### 4. 配置 VLM API
 
@@ -148,23 +178,49 @@ python -m pytest -q
 
 ## 运行
 
+### 一键启动交互式 MuJoCo 3D 窗口（Windows PowerShell 7）
+
+默认启用满配架构（`som_3d + clip + physics + rrt_connect`），先预加载全部本地模型后再弹出 3D 交互窗口：
+
+```powershell
+.\scripts\run_viewer.ps1
+.\scripts\run_viewer.ps1 -Command "把最左边的香蕉放进绿色篮子" -Seed 7 -Record
+.\scripts\run_viewer.ps1 -SortAll -Seed 7 -Record
+```
+
+### 标准 CLI 运行
+
 全量分拣 9 个水果（功能 1）：
 
 ```powershell
-python -m graspfruit.demo --sort-all --seed 7 --record
+python -m graspfruit.demo --sort-all --seed 7 --grounding-mode som_3d --semantic-backend clip --grasp-mode physics --motion-planner rrt_connect --record
 ```
 
 全量模式会对每件水果重新执行观察、定位、分割、抓取规划、抓放和视觉验证；任一件未验证即停止，
 最终结果写入 `sort_result.json`。项目级 Agent 操作约束见
 `.agents/skills/graspfruit-sort-all/SKILL.md`。
 
-单件自然语言抓放：
+单件自然语言抓放（支持开关对照不同感知与控规模式）：
 
 ```powershell
 python -m graspfruit.demo `
-  --command "把香蕉左边较小的苹果放进蓝色篮子" `
+  --command "把较小的苹果放进蓝色篮子" `
   --seed 7 `
+  --grounding-mode som_3d `
+  --semantic-backend clip `
+  --grasp-mode physics `
+  --motion-planner rrt_connect `
   --record
+```
+
+批量同种子消融实验与自动 Markdown 报告：
+
+```powershell
+python -m graspfruit.batch --seeds 9 `
+  --grounding-mode som_3d --semantic-backend clip `
+  --grasp-mode physics --motion-planner rrt_connect `
+  --output runs/ablation_9_full_control.json `
+  --report runs/ablation_9_full_control.md
 ```
 
 不传 `--command` 时进入终端交互。`--headless` 关闭 Viewer。`--record` 会生成：
@@ -181,15 +237,19 @@ python -m graspfruit.demo `
 
 ```text
 graspfruit/
-├── pipeline.py          # 闭环状态机、安全边界和重试
-├── vlm.py               # OpenAI-compatible VLM + JSON schema
-├── segmentation.py      # SAM2 框提示和稀疏关键帧跟踪
+├── pipeline.py          # 闭环状态机、安全边界、滑移核验与重试
+├── scene_graph.py       # RGB-D 3D 场景图、OBB 体积估计与外置引线 SoM
+├── vlm.py               # OpenAI-compatible VLM、SoM 选号与 JSON schema
+├── relations.py         # 空间关系解析与几何排序
+├── segmentation.py      # SAM 2.1 框提示分割与稀疏关键帧跟踪
 ├── task.py              # 受支持指令的独立任务约束解析
-├── semantic.py          # 固定场景的抓前类别相容性门槛
-├── grasping.py          # 点云、GraspNet 推理和候选过滤
-├── simulation.py        # UR5e/2F-85、IK、执行和连续录制
-├── scene_builder.py     # 明亮场景、YCB 水果和果篮
-└── verification.py      # 抓取/放置视觉验证
+├── semantic.py          # 可插拔抓前语义门控（HSV 规则 / CUDA OpenCLIP）
+├── grasping.py          # 点云、GraspNet 推理、PCA 短轴对齐与候选过滤
+├── motion_planning.py   # 混合 3D 碰撞检测、6-DOF RRT-Connect、平滑与 Minimum-Jerk
+├── simulation.py        # UR5e/2F-85、纯物理抓放、本体滑移检测、IK 与 30 FPS 录制
+├── scene_builder.py     # 明亮场景、YCB 水果、果篮与 2F-85 接触动力学参数
+├── verification.py      # 抓取/放置视觉验证
+└── evaluation.py        # 零运行时泄漏的离线 MuJoCo 真值自动评测器
 ```
 
 开发期可用 `--mock-perception` 跳过重模型，但结果会明确标记为 mock，不能计入正式实验。
