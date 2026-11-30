@@ -249,42 +249,74 @@ class GraspNetPlanner:
             dtype=float,
         )
         world_to_camera = np.linalg.inv(observation.camera_to_world)
-        for offset_deg in (0, -15, 15, -30, 30, -60, 60, 90):
-            yaw = preferred_yaw + math.radians(offset_deg)
-            yaw_rotation = np.asarray(
+        # Try vertical top-down first; if the target lies near the arm's far
+        # workspace boundary (vertical IK unreachable), tilt the approach axis
+        # gently away from the robot base (-0.30, 0) so the wrist reaches the
+        # object's mid-section instead of falling back to shallow surface tips.
+        radial_xy = np.asarray([center_world[0] + 0.30, center_world[1]], dtype=float)
+        radial_norm = float(np.linalg.norm(radial_xy))
+        radial_dir = radial_xy / radial_norm if radial_norm > 1e-6 else np.asarray([1.0, 0.0])
+        for tilt_deg in (0.0, 18.0, 28.0):
+            tilt_rad = math.radians(tilt_deg)
+            approach_world = np.asarray(
                 [
-                    [math.cos(yaw), -math.sin(yaw), 0.0],
-                    [math.sin(yaw), math.cos(yaw), 0.0],
-                    [0.0, 0.0, 1.0],
-                ]
+                    math.sin(tilt_rad) * radial_dir[0],
+                    math.sin(tilt_rad) * radial_dir[1],
+                    -math.cos(tilt_rad),
+                ],
+                dtype=float,
             )
-            world_pose = np.eye(4)
-            world_pose[:3, :3] = yaw_rotation @ base_rotation
-            world_pose[:3, 3] = center_world
-            if candidate_is_excluded(world_pose, excluded_poses):
-                continue
-            path_reachable = getattr(self.robot, "grasp_path_is_reachable", None)
-            reachable = (
-                path_reachable(world_pose)
-                if path_reachable is not None
-                else self.robot.grasp_is_reachable(world_pose)
-            )
-            if not reachable or not self.robot.path_is_clear(world_pose):
-                continue
-            return [
-                GraspCandidate(
-                    pose_camera=world_to_camera @ world_pose,
-                    pose_world=world_pose,
-                    width=0.06,
-                    score=-1.0,
-                    source_index=source_index,
-                    filters_passed=[
-                        "rgbd_top_down_primary",
-                        "ik_path",
-                        "path",
-                    ],
+            approach_world /= np.linalg.norm(approach_world)
+            for offset_deg in (0, -15, 15, -30, 30, -60, 60, 90):
+                yaw = preferred_yaw + math.radians(offset_deg)
+                if tilt_deg == 0.0:
+                    yaw_rotation = np.asarray(
+                        [
+                            [math.cos(yaw), -math.sin(yaw), 0.0],
+                            [math.sin(yaw), math.cos(yaw), 0.0],
+                            [0.0, 0.0, 1.0],
+                        ]
+                    )
+                    rot_world = yaw_rotation @ base_rotation
+                else:
+                    # GraspNet convention: col 0 = approach (+X), col 1 = closing (+Y),
+                    # col 2 = binormal (+Z). Align closing with preferred XY yaw projected
+                    # onto the plane orthogonal to the tilted approach vector.
+                    closing_hint = np.asarray([math.cos(yaw), math.sin(yaw), 0.0], dtype=float)
+                    closing = closing_hint - float(np.dot(closing_hint, approach_world)) * approach_world
+                    if float(np.linalg.norm(closing)) < 1e-4:
+                        closing = np.cross(np.asarray([0.0, 0.0, 1.0]), approach_world)
+                    closing /= np.linalg.norm(closing)
+                    binormal = np.cross(approach_world, closing)
+                    binormal /= np.linalg.norm(binormal)
+                    rot_world = np.column_stack((approach_world, closing, binormal))
+                world_pose = np.eye(4)
+                world_pose[:3, :3] = rot_world
+                world_pose[:3, 3] = center_world
+                if candidate_is_excluded(world_pose, excluded_poses):
+                    continue
+                path_reachable = getattr(self.robot, "grasp_path_is_reachable", None)
+                reachable = (
+                    path_reachable(world_pose)
+                    if path_reachable is not None
+                    else self.robot.grasp_is_reachable(world_pose)
                 )
-            ]
+                if not reachable or not self.robot.path_is_clear(world_pose):
+                    continue
+                return [
+                    GraspCandidate(
+                        pose_camera=world_to_camera @ world_pose,
+                        pose_world=world_pose,
+                        width=0.06,
+                        score=-1.0,
+                        source_index=source_index,
+                        filters_passed=[
+                            "rgbd_top_down_primary",
+                            "ik_path",
+                            "path",
+                        ],
+                    )
+                ]
         return []
 
 

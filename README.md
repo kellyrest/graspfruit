@@ -43,6 +43,15 @@
 
 ## Demo
 
+### v0.3 · 纯物理接触 + 3D 避障 9 件全量分拣（无磁吸）
+
+| 俯视决策视角（3D 场景图 / SoM） | 前向展示视角（纯物理接触执行） |
+|:---:|:---:|
+| [![v0.3 physics overhead sort-all demo](docs/media/v0.3_physics_sort_all_overhead_2x.gif)](docs/media/v0.3_physics_sort_all_overhead_2x.mp4) | [![v0.3 physics front sort-all demo](docs/media/v0.3_physics_sort_all_front_2x.gif)](docs/media/v0.3_physics_sort_all_front_2x.mp4) |
+| [`2× 30 FPS MP4`](docs/media/v0.3_physics_sort_all_overhead_2x.mp4) | [`2× 30 FPS MP4`](docs/media/v0.3_physics_sort_all_front_2x.mp4) |
+
+v0.3 使用完整升级栈（`qwen3-vl-plus` + `som_3d` + OpenCLIP CUDA + SAM 2.1 + GraspNet + **纯物理接触 `physics` 无磁吸** + **6-DOF `rrt_connect` 避障规划**）在同一场景完成 **9/9 全量清台分拣**（3 苹果→蓝框，3 香蕉 + 3 鸭梨→绿框）。运行全程共触发 **2 次 RRT-Connect 三维绕障**、**41 次预检 3D 碰撞拒选**，并在第 5 件香蕉搬运途中真实检出 **2 次本体滑移事件**后自动安全回位、视觉重观测并闭环重试成功入篮。GIF 为 4× 轻量预览，点击可观看 2× 30 FPS MP4。
+
 ### v0.1 · 单件抓放
 
 | Apple → blue bin | Banana → green bin |
@@ -299,8 +308,9 @@ graspfruit/
 
 ## 来源与许可
 
-项目代码采用 [MIT License](LICENSE)。第三方组件和资产保留各自许可：
+项目代码采用 [MIT License](LICENSE)。本项目基于开源基础仓库与第三方组件进行深度二次开发和控规/仿真架构升级，各组件与资产保留各自许可：
 
+- 基础原型仓库：[Dev-EmbodiedAI/GraspFruit](https://github.com/Dev-EmbodiedAI/GraspFruit)（MIT License），在此基础上自主重构了 RGB-D 3D 场景图 / SoM、OpenCLIP 语义门控、纯物理接触抓放与本体滑移检测、混合 3D 碰撞检测 / RRT-Connect 避障规划及离线 MuJoCo 真值自动评测器；
 - 流程参考：[VLM_Grasp_Interactive](https://github.com/hangtingLiu/VLM_Grasp_Interactive)，
   未复制其实现；
 - UR5e 与 Robotiq 2F-85：[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie)，

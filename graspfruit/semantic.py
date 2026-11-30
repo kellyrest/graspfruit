@@ -278,7 +278,17 @@ class ClipSemanticGuard:
         pad_y = max(4, round((y2 - y1) * self.config.crop_padding_ratio))
         cx1, cy1 = max(0, x1 - pad_x), max(0, y1 - pad_y)
         cx2, cy2 = min(w, x2 + pad_x), min(h, y2 + pad_y)
-        return rgb[cy1:cy2, cx1:cx2].copy()
+        crop = rgb[cy1:cy2, cx1:cx2].copy()
+        local_mask = mask[cy1:cy2, cx1:cx2].astype(np.uint8)
+        # Keep a 2-px boundary halo around the mask untouched for edge context,
+        # and softly mute pixels outside the halo toward neutral gray so an
+        # adjacent fruit of a different class cannot hijack CLIP scoring.
+        kernel = np.ones((5, 5), dtype=np.uint8)
+        keep = cv2.dilate(local_mask, kernel, iterations=1).astype(bool)
+        if not keep.all():
+            muted = (0.25 * crop.astype(np.float32) + 0.75 * 128.0).astype(np.uint8)
+            crop[~keep] = muted[~keep]
+        return crop
 
     def check(
         self,
